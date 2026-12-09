@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from urllib.parse import urlparse
 
-from . import __version__
+from . import __version__, netutil
 from .branding import parse_branding
 from .updater import Policy
 
@@ -135,7 +135,7 @@ class CloudClient:
         last: CloudError | None = None
         for attempt in range(self.max_retries + 1):
             try:
-                with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                with netutil.open_url(request, self.timeout) as response:
                     parsed = json.loads(response.read() or b"{}")
                 if not isinstance(parsed, dict):
                     raise CloudError("bad_response", "The server sent an unexpected answer.")

@@ -14,6 +14,7 @@ import socket
 import sys
 import threading
 import time
+import http.client
 import urllib.error
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -168,23 +169,21 @@ class ConnectorService:
         return state
 
     def add_device(self, host: str, port: int = 4370, password: int = 0) -> tuple[LocalDevice, bool]:
-        with self._lock:
-            return self._add_device(host, port, password)
-
-    def _add_device(self, host: str, port: int = 4370, password: int = 0) -> tuple[LocalDevice, bool]:
-        """Check a terminal is reachable, remember it, and tell the cloud. Returns (device, already_known)."""
+        """Check a terminal is reachable, remember it, and tell the cloud. Returns (device, already_known).
+        The slow parts (reaching the terminal, then the site) run without the lock, so a page is never held up by them."""
         host, port = validate_address(host, port)
         info = self.prober(host, port, password, self.probe_timeout)
-        state = self.store.load()
-        existing = next((d for d in state.devices if d.serial == info.serial), None)
-        if existing:
-            existing.host, existing.port, existing.password = host, port, password
-            existing.model, existing.firmware = info.model or existing.model, info.firmware or existing.firmware
-            device = existing
-        else:
-            device = LocalDevice(host=host, port=port, password=password, serial=info.serial, model=info.model, firmware=info.firmware)
-            state.devices.append(device)
-        self.store.save(state)
+        with self._lock:
+            state = self.store.load()
+            existing = next((d for d in state.devices if d.serial == info.serial), None)
+            if existing:
+                existing.host, existing.port, existing.password = host, port, password
+                existing.model, existing.firmware = info.model or existing.model, info.firmware or existing.firmware
+                device = existing
+            else:
+                device = LocalDevice(host=host, port=port, password=password, serial=info.serial, model=info.model, firmware=info.firmware)
+                state.devices.append(device)
+            self.store.save(state)
         if state.paired:
             try:
                 self._client(state).report_devices(self._report_payload([device]))
@@ -397,10 +396,12 @@ class ConnectorService:
         try:
             reachable, problem = True, ""
             try:
+                fresh = []
                 for event in self.reader(device, approved.timezone):
                     if approved.ignore_before and datetime.fromisoformat(event.occurred_at.replace("Z", "+00:00")) < approved.ignore_before:
                         continue  # history from before go-live is never sent
-                    outbox.enqueue(event.event_id, event.as_payload())
+                    fresh.append((event.event_id, event.as_payload()))
+                outbox.enqueue_many(fresh)
             except Exception as error:  # noqa: BLE001 - a terminal that is off must not stop the others
                 reachable, problem = False, f"Can't reach the terminal at {device.host}:{device.port}."
                 print(f"ovigyan-connector: {device.host}: {error}", file=sys.stderr)
@@ -425,7 +426,8 @@ class ConnectorService:
                 if error.code == 401:
                     return self._status(device, UNKNOWN, "The school no longer accepts this connector.", sent=sent, queued=outbox.count())
                 return self._status(device, OK if reachable else UNREACHABLE, f"The school's server refused a batch (HTTP {error.code}).", sent=sent, queued=outbox.count())
-            except (urllib.error.URLError, TimeoutError, OSError):
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError, http.client.HTTPException):
+                # ValueError: an answer that is not JSON (a proxy or a captive portal). It must not stop the other terminals.
                 return self._status(device, OK if reachable else UNREACHABLE, "Could not reach the school's server; will retry.", sent=sent, queued=outbox.count())
             if not reachable:
                 return self._status(device, UNREACHABLE, problem, sent=sent, queued=outbox.count())
