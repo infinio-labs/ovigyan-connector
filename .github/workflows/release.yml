@@ -30,7 +30,7 @@ jobs:
         include:
           - os: ubuntu-24.04
             artifact: linux
-          - os: windows-latest
+          - os: windows-2025
             artifact: windows
     env:
       SIGN_CERT: ${{ secrets.WINDOWS_SIGN_CERT_BASE64 }}
@@ -171,7 +171,7 @@ jobs:
             echo '::warning::CONNECTOR_UPDATE_SIGNING_KEY is not set; this release will NOT be offered to installed connectors.'
             exit 0
           fi
-          python -m pip install -q cryptography
+          python -m pip install -q cryptography==50.0.2
           python - <<'PY'
           import base64, hashlib, json, os
           from pathlib import Path

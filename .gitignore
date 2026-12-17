@@ -10,6 +10,7 @@ build/
 *.egg-info/
 .env
 .DS_Store
+update-signing-key.txt
 
 # graphify knowledge graph output
 graphify-out/
