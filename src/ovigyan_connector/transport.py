@@ -9,6 +9,8 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from . import netutil
+
 
 class EventTransport:
     def __init__(
@@ -51,14 +53,15 @@ class EventTransport:
         request = urllib.request.Request(url, data=body, method="POST", headers=headers)
         for attempt in range(self.max_retries + 1):
             try:
-                with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                    return json.loads(response.read())
+                with netutil.open_url(request, self.timeout) as response:
+                    # A heartbeat may be answered with an empty body.
+                    return json.loads(response.read() or b"{}")
             except urllib.error.HTTPError as error:
                 if error.code < 500 and error.code not in {408, 429}:
                     raise
                 if attempt >= self.max_retries:
                     raise
-            except (urllib.error.URLError, TimeoutError, http.client.RemoteDisconnected):
+            except (urllib.error.URLError, TimeoutError, http.client.HTTPException, ConnectionError):
                 if attempt >= self.max_retries:
                     raise
             time.sleep(self.retry_backoff_seconds * (2**attempt))

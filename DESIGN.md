@@ -106,3 +106,18 @@ reads the secret-free `status.json`). The Linux kit is `install.sh` plus the sys
 3. Add Windows/macOS/Linux signed installers and auto-update rollback.
 4. Add capabilities, health, desired/reported state, and remote diagnostics.
 5. Add ZKTeco ADMS, eSSL push, Suprema, Anviz, and Hikvision adapters.
+
+## Known trade-offs
+
+- **The page's secret on Windows.** `ui-token` is readable by every local account (setup gives the Users group read
+  access), because staff open the page from a shortcut under their own sign-in. Anyone who can sign in to the PC can
+  therefore open the page and change what the background service connects to. The page cannot read or show the cloud
+  credential or terminal passwords, and an update is still accepted only when its manifest is signed. Keep the PC for
+  staff only. Narrowing the token to named accounts needs a per-user grant at install time.
+- **Going back to an older build on Linux.** The unprivileged service asks the root-only `apply-update` step to go back
+  after a failed update. Root allows it only to the exact version it recorded as the one it replaced
+  (`ovigyan-connector.replaced-version`, next to the executable), so a compromised service cannot stage any other old
+  build. The version it replaced is still an allowed target by design.
+- **The logo address comes from the site.** The connector downloads it (a small PNG, size and type checked) and follows
+  redirects; the answer is never shown unless it is a valid PNG, but the request itself reaches whatever address the
+  school's site names.

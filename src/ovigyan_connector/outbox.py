@@ -43,6 +43,16 @@ class Outbox:
         )
         self.connection.commit()
 
+    def enqueue_many(self, items: Iterable[tuple[str, dict[str, Any]]]) -> None:
+        """`enqueue` for a whole terminal read in one transaction (a terminal's log is re-read in full every poll)."""
+        self.connection.executemany(
+            "INSERT OR IGNORE INTO events(event_id, payload) SELECT ?, ? "
+            "WHERE NOT EXISTS (SELECT 1 FROM delivered WHERE event_id = ?) "
+            "AND NOT EXISTS (SELECT 1 FROM rejected WHERE event_id = ?)",
+            [(event_id, json.dumps(payload, separators=(",", ":"), sort_keys=True), event_id, event_id) for event_id, payload in items],
+        )
+        self.connection.commit()
+
     def pending(self, limit: int = 500, exclude: Iterable[str] = ()) -> list[tuple[str, dict[str, Any]]]:
         skip = list(exclude)
         marks = ",".join("?" * len(skip))

@@ -268,6 +268,8 @@ class Updater:
 def apply_staged(home: Path, install_path: Path, public_key: str = PUBLIC_KEY) -> str:
     """Linux, run as root before the service starts: swap in the staged build if it checks out. Returns what happened."""
     staged = Path(home) / "updates"
+    if staged.is_symlink():  # the service user owns this folder; root must not follow it somewhere else (or delete there)
+        return "refused staged update: the updates folder is a link"
     binary, manifest_path, sig_path = staged / LINUX_BINARY, staged / "manifest.json", staged / "manifest.json.sig"
     if not binary.exists():
         return "nothing staged"
@@ -282,6 +284,11 @@ def apply_staged(home: Path, install_path: Path, public_key: str = PUBLIC_KEY) -
         new, current = parse_version(manifest.get("version")), parse_version(__version__)
         marker = staged / ROLLBACK_MARKER
         going_back = marker.is_file() and not marker.is_symlink() and marker.read_text(encoding="ascii").strip() == __version__
+        # The marker is written by the unprivileged service, so on its own it could ask root for any older signed build.
+        # Root records what it replaced (a file only root can write); going back is allowed to exactly that version.
+        replaced = install_path.with_name(install_path.name + ".replaced-version")
+        if going_back and not (replaced.is_file() and not replaced.is_symlink() and replaced.read_text(encoding="ascii").strip() == manifest.get("version")):
+            raise ValueError("going back is allowed only to the version this one replaced")
         if not new or not current or (new >= current if going_back else new <= current):
             raise ValueError("staged build is not older than this one" if going_back else "staged build is not newer than this one")
         if manifest["files"].get(LINUX_BINARY) != _sha256(data):
@@ -292,6 +299,7 @@ def apply_staged(home: Path, install_path: Path, public_key: str = PUBLIC_KEY) -
         if install_path.exists():
             os.replace(install_path, install_path.with_name(install_path.name + ".previous"))
         os.replace(temp, install_path)
+        replaced.write_text(__version__, encoding="ascii")
         return f"installed {manifest['version']}"
     except Exception as error:  # noqa: BLE001 - leave the working executable alone
         return f"refused staged update: {error}"

@@ -96,14 +96,23 @@ class TestRollingBack:
 
 
 class TestInstallingAnOlderBuild:
-    def stage_old(self, tmp_path, marker=None):
+    def stage_old(self, tmp_path, marker=None, replaced=OLD):
         up = Updater(tmp_path, base_url=BASE, public_key=PUBLIC, fetch=Host(release(version=OLD)), platform_name="linux", runner=Runner(version=OLD))
         up._update(OLD)
         if marker is not None:
             (tmp_path / "updates" / ROLLBACK_MARKER).write_text(marker)
         install = tmp_path / "ovigyan-connector"
         install.write_bytes(b"current")
+        if replaced is not None:  # what root recorded when it installed the running version
+            install.with_name("ovigyan-connector.replaced-version").write_text(replaced)
         return install
+
+    def test_going_back_is_refused_unless_root_recorded_that_version_as_the_one_replaced(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(updater_module, "__version__", NEW)
+        for replaced in (None, "0.1.0"):
+            install = self.stage_old(tmp_path, marker=NEW, replaced=replaced)
+            assert "only to the version this one replaced" in apply_staged(tmp_path, install, PUBLIC)
+            assert install.read_bytes() == b"current"
 
     def test_an_older_build_is_installed_only_when_told_which_version_it_replaces(self, tmp_path, monkeypatch):
         monkeypatch.setattr(updater_module, "__version__", NEW)
@@ -124,6 +133,7 @@ class TestInstallingAnOlderBuild:
         (tmp_path / "updates" / ROLLBACK_MARKER).write_text(OLD)
         install = tmp_path / "ovigyan-connector"
         install.write_bytes(b"current")
+        install.with_name("ovigyan-connector.replaced-version").write_text(NEW)
         assert "not older" in apply_staged(tmp_path, install, PUBLIC)
 
 

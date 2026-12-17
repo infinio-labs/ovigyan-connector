@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from typing import Any, Protocol
 
 from .events import EventEnvelope, from_zk_row
@@ -30,11 +31,16 @@ class EsslX2008Adapter:
         connection = None
         try:
             connection = device.connect()
-            return [
-                from_zk_row(row, self.timezone_name)
-                for row in (connection.get_attendance() or [])
-                if str(getattr(row, "user_id", "")).strip()
-            ]
+            events: list[EventEnvelope] = []
+            for row in connection.get_attendance() or []:
+                if not str(getattr(row, "user_id", "")).strip():
+                    continue
+                try:
+                    events.append(from_zk_row(row, self.timezone_name))
+                except (ValueError, TypeError, OverflowError) as error:
+                    # One damaged record must not hide every punch behind it, or keep the terminal "unreachable" for good.
+                    print(f"ovigyan-connector: {self.host}: skipped an unreadable record ({error})", file=sys.stderr)
+            return events
         finally:
             if connection is not None:
                 connection.disconnect()

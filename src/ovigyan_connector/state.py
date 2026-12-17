@@ -67,7 +67,9 @@ class StateStore:
         if not self.path.exists():
             return State()
         raw = json.loads(self.path.read_text(encoding="utf-8"))
-        devices = [LocalDevice(**item) for item in raw.pop("devices", [])]
+        # Fields a newer version added are ignored, so going back to an older version (a rollback) still starts.
+        device_fields = set(LocalDevice.__dataclass_fields__)
+        devices = [LocalDevice(**{key: value for key, value in item.items() if key in device_fields}) for item in raw.pop("devices", [])]
         known = {name for name in State.__dataclass_fields__}
         return State(devices=devices, **{key: value for key, value in raw.items() if key in known})
 

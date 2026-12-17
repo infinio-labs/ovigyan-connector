@@ -39,10 +39,16 @@ def ui_token(service: ConnectorService) -> str:
         pass
     service.store.home.mkdir(parents=True, exist_ok=True)
     value = secrets.token_urlsafe(32)
-    path.write_text(value, encoding="utf-8")
-    if os.name == "posix":
-        os.chmod(path, 0o600)
+    # Created owner-only from the start, so there is no moment when another account could read it.
+    handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(handle, "w", encoding="utf-8") as stream:
+        stream.write(value)
     return value
+
+
+def _same(left: str, right: str) -> bool:
+    """Constant-time comparison that accepts any text (compare_digest on str refuses non-ASCII)."""
+    return hmac.compare_digest(left.encode("utf-8", "surrogatepass"), right.encode("utf-8", "surrogatepass"))
 
 
 def open_url(port: int, token: str) -> str:
@@ -88,7 +94,7 @@ class _Handler(BaseHTTPRequestHandler):
         for part in self.headers.get("cookie", "").split(";"):
             name, _, value = part.strip().partition("=")
             cookies[name] = value
-        return hmac.compare_digest(cookies.get(COOKIE, ""), self.server.token)
+        return _same(cookies.get(COOKIE, ""), self.server.token)
 
     def _guard(self, changes: bool) -> bool:
         """True when the request may proceed; otherwise the answer has been sent."""
@@ -141,7 +147,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._text(403, "Forbidden.")
         if url.path == "/" and "t" in parse_qs(url.query):
             # The link from `ovigyan-connector open`: trade the secret in the URL for a cookie, then drop it from the address bar.
-            if hmac.compare_digest(parse_qs(url.query)["t"][0], self.server.token):
+            if _same(parse_qs(url.query)["t"][0], self.server.token):
                 self._headers(
                     303, "text/plain", 0,
                     {"location": "/", "set-cookie": f"{COOKIE}={self.server.token}; HttpOnly; SameSite=Strict; Path=/"},
